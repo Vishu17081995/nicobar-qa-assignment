@@ -1,0 +1,29 @@
+
+# Playwright
+node_modules/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+/test-results-*/
+/playwright-report-*/
+/playwright-report-*-results.json
+/playwright-report.json
+/logs/
+/.playwright-mcp/
+/.codex/
+.env
+.env.*
+!.env.example
+
+# Unused assignment scaffolding
+/docs/
+/test-data/products.js
+/tests/api/api.spec.ts
+/tests/e2e/promotion-checkout.spec.ts
+/tests/example.spec.js
+/tests/ui/login.spec.js
+
+# Local CI template that would run checkout on push
+/.github/workflows/playwright.yml
