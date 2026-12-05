@@ -5,8 +5,8 @@ export default defineConfig({
   testDir: './tests',
   testMatch: /.*\.spec\.(?:ts|js)$/,
   timeout: 60_000,
-  fullyParallel: false,       // shared public site hai, tests ek-ek chalayenge
-  retries: 0,                 // flaky test chhupana nahi hai
+  fullyParallel: false, // Keep tests in the same file sequential.
+  retries: 0, // Report the result of the first attempt.
   reporter: [['html'], ['list'], ['./utils/checkout-reporter.ts']],
   use: {
     baseURL: 'https://practicesoftwaretesting.com',

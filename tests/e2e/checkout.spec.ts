@@ -1,105 +1,127 @@
-import { expect, test } from '@playwright/test';
+﻿import { expect, test } from '@playwright/test';
 import { CartPage } from '../../pages/CartPage.js';
 import { CheckoutPage } from '../../pages/CheckoutPage.js';
 import { HomePage } from '../../pages/HomePage.js';
-import { ProductPage, type CartSelection } from '../../pages/ProductPage.js';
+import { ProductPage } from '../../pages/ProductPage.js';
 import { demoCheckout } from '../../test-data/demo-checkout.js';
 import { logger } from '../../utils/logger.js';
 import { merchandiseTotalCents } from '../../utils/money.js';
 
 test.use({ testIdAttribute: 'data-test', video: 'retain-on-failure' });
 
-async function expectMoney(label: string, expectedCents: number, readCents: () => Promise<number>): Promise<number> {
-  let lastObservedCents: number | undefined;
-  const values = () => `expected=${expectedCents}, actual=${lastObservedCents ?? 'unavailable'} (cents)`;
-  try {
-    await expect.poll(async () => {
-      const actualCents = await readCents();
-      lastObservedCents = actualCents;
-      return actualCents;
-    }, { message: label }).toBe(expectedCents);
-  } catch (error) {
-    logger.error(`${label}. ${values()}`);
-    throw error;
-  }
-  logger.debug(`${label}. ${values()}`);
-  return lastObservedCents!;
-}
-
-test('TC-P2-01 | Search for two products, verify cart totals, and check out as a guest', async ({ page }, testInfo) => {
+test('TC-P2-01 | Search for two products, verify cart totals, and check out as a guest', async ({ page }) => {
+  // Set up the pages and test data.
   const home = new HomePage(page);
   const product = new ProductPage(page);
   const cart = new CartPage(page);
   const checkout = new CheckoutPage(page);
-  const selections: CartSelection[] = [];
-
-  for (const { query, fallbackQuery, preferredName, quantity } of demoCheckout.products) {
-    const selection = await test.step(`Search for ${query} and add ${quantity} to the cart`, async () => {
-      const previousCount = selections.reduce((count, item) => count + item.quantity, 0);
-      const attempted = new Set(selections.map(item => item.name));
-      const unavailable: string[] = [];
-
-      for (const searchTerm of new Set([query, fallbackQuery])) {
-        while (true) {
-          await home.open();
-          const candidates = (await home.search(searchTerm)).filter(name => !attempted.has(name));
-          const name = candidates.includes(preferredName) ? preferredName : candidates[0];
-          if (!name) break;
-
-          attempted.add(name);
-          await home.openProduct(name);
-          const result = await product.add(name, quantity, previousCount);
-          if ('selection' in result) {
-            return result.selection;
-          }
-          logger.warn(`"${name}" could not supply ${quantity} unit(s). Checking other products`);
-          unavailable.push(`${searchTerm} → ${name}: ${result.unavailable}`);
-        }
-      }
-
-      throw new Error(`No distinct product could supply ${quantity} unit(s) for ${query}. ${unavailable.join('; ') || `No suitable results for ${query} or ${fallbackQuery}.`}`);
-    });
-    selections.push(selection);
-    testInfo.annotations.push({ type: 'product', description: `${selection.name} × ${selection.quantity} at ${selection.unitPriceCents} cents` });
-  }
-
-  await test.step('Verify the two products and reconcile line and cart totals', async () => {
-    expect(new Set(selections.map(item => item.name)).size).toBe(2);
-    await cart.open();
-    logger.info(`Verifying totals for ${selections.length} distinct cart items`);
-    await expect.poll(
-      async () => (await cart.productNames()).sort(),
-      { message: 'Cart contains exactly the selected products' },
-    ).toEqual(selections.map(item => item.name).sort());
-
-    for (const selection of selections) {
-      const { name, quantity, unitPriceCents } = selection;
-      await expect.poll(() => cart.quantity(name), { message: `Cart quantity for ${name}` }).toBe(quantity);
-      await expectMoney(`${name} cart unit price should match the PDP`, unitPriceCents, () => cart.unitPriceCents(name));
-      await expectMoney(`${name} cart line total`, merchandiseTotalCents([selection]), () => cart.lineTotalCents(name));
+  async function tryProduct(
+    candidate: { query: string; name: string },
+    quantity: number,
+    previousProduct?: { name: string; quantity: number },
+  ) {
+    await home.open();
+    await home.search(candidate.query);
+    await home.openProduct(candidate.name);
+    const name = await product.getProductName(candidate.name);
+    if (previousProduct) {
+      expect(name, 'Checkout requires two distinct products').not.toBe(previousProduct.name);
     }
 
-    const expectedCents = merchandiseTotalCents(selections);
-    const actualCents = await expectMoney('Cart total should equal the sum of the expected line totals', expectedCents, () => cart.totalCents());
-    logger.info(`Cart total expected=${expectedCents}, actual=${actualCents} (cents)`);
-    testInfo.annotations.push({ type: 'cart total', description: `Expected ${expectedCents} cents, actual ${actualCents} cents` });
-    await cart.proceed();
-  });
+    if (!(await product.canSetQuantity(name, quantity))) {
+      return undefined;
+    }
 
-  await test.step('Continue as a guest with synthetic contact details', async () => {
-    await checkout.continueAsGuest(demoCheckout.guest);
-  });
+    const unitPrice = await product.getProductPrice();
+    logger.debug(`"${name}" costs ${unitPrice} cents per unit`);
+    const added = await product.addToCart(name, quantity, previousProduct);
+    if (added) {
+      return { name, quantity, unitPrice };
+    }
 
-  await test.step('Complete the billing address', async () => {
-    await checkout.enterBillingAddress(demoCheckout.billing);
-  });
+    return undefined;
+  }
 
-  await test.step('Check the dummy Cash on Delivery payment', async () => {
-    await checkout.checkCashOnDelivery();
-  });
+  async function addProduct(
+    selection: typeof demoCheckout.firstProduct,
+    previousProduct?: { name: string; quantity: number },
+  ) {
+    const { primary, alternative, quantity } = selection;
+    const selected = await tryProduct(primary, quantity, previousProduct);
+    if (selected) {
+      return selected;
+    }
 
-  await test.step('Confirm the demo order and record its invoice number', async () => {
-    const invoice = await checkout.confirmOrder();
-    testInfo.annotations.push({ type: 'demo invoice', description: invoice });
-  });
+    logger.warn(`"${primary.name}" could not supply ${quantity}. Trying "${alternative.name}"`);
+    const fallback = await tryProduct(alternative, quantity, previousProduct);
+    if (fallback) {
+      return fallback;
+    }
+    throw new Error(`Cannot add quantity ${quantity}: both "${primary.name}" and "${alternative.name}" are unavailable`);
+  }
+
+  const firstProduct = await addProduct(demoCheckout.firstProduct);
+  const secondProduct = await addProduct(demoCheckout.secondProduct, firstProduct);
+  const firstUnitPrice = firstProduct.unitPrice;
+  const secondUnitPrice = secondProduct.unitPrice;
+
+  // Check that the cart contains exactly these two different products.
+  await cart.open();
+  logger.info('Verifying cart items, quantities, and prices');
+  await cart.checkProductCount(2);
+
+  // Wait for the cart to show the expected quantities and unit prices.
+  await cart.checkProductQuantity(firstProduct.name, firstProduct.quantity);
+  await cart.checkProductQuantity(secondProduct.name, secondProduct.quantity);
+  await expect.poll(() => cart.unitPriceCents(firstProduct.name), { message: 'First product unit price in cents' }).toBe(firstUnitPrice);
+  await expect.poll(() => cart.unitPriceCents(secondProduct.name), { message: 'Second product unit price in cents' }).toBe(secondUnitPrice);
+
+  // Work in whole cents. Multiply for each line, then add the two lines.
+  const firstTotal = firstProduct.quantity * firstUnitPrice;
+  const secondTotal = secondProduct.quantity * secondUnitPrice;
+  const expectedTotal = merchandiseTotalCents([
+    { quantity: firstProduct.quantity, unitPriceCents: firstUnitPrice },
+    { quantity: secondProduct.quantity, unitPriceCents: secondUnitPrice },
+  ]);
+
+  // Reread the displayed prices while the cart finishes updating.
+  await expect.poll(() => cart.lineTotalCents(firstProduct.name), { message: 'First product line total in cents' }).toBe(firstTotal);
+  await expect.poll(() => cart.lineTotalCents(secondProduct.name), { message: 'Second product line total in cents' }).toBe(secondTotal);
+  let actualTotal: number | undefined;
+  await expect.poll(async () => {
+    actualTotal = await cart.totalCents();
+    return actualTotal;
+  }, { message: 'Cart total in cents' }).toBe(expectedTotal);
+  logger.info(`Cart total: expected ${expectedTotal} cents, actual ${actualTotal} cents`);
+
+  // Proceed as a guest and verify the contact summary.
+  await cart.proceed();
+  const guest = demoCheckout.guest;
+  await checkout.openGuestForm();
+  await checkout.enterGuestDetails(guest);
+  await checkout.submitGuestDetails();
+  const guestSummary = `Continuing as guest: ${guest.firstName} ${guest.lastName} (${guest.email})`;
+  await expect(checkout.guestSummary(guestSummary)).toBeVisible();
+  await checkout.proceedToBilling();
+
+  // Fill the billing address and check the saved values before continuing.
+  const billing = demoCheckout.billing;
+  await checkout.enterBillingAddress(billing);
+  await expect(checkout.country).toHaveValue(billing.country);
+  await expect(checkout.postalCode).toHaveValue(billing.postalCode);
+  await expect(checkout.houseNumber).toHaveValue(billing.houseNumber);
+  await expect(checkout.street).toHaveValue(billing.street);
+  await expect(checkout.city).toHaveValue(billing.city);
+  await expect(checkout.state).toHaveValue(billing.state);
+  await checkout.proceedToPayment();
+
+  // Select Cash on Delivery and verify the demo payment succeeds.
+  await checkout.selectCashOnDelivery();
+  await checkout.checkPayment();
+  await expect(checkout.paymentSuccess).toBeVisible();
+
+  // Confirm the order and check the full message includes an INV- number.
+  await checkout.confirmOrder();
+  await checkout.checkOrderConfirmation();
+  logger.info('Demo order confirmed and invoice number verified');
 });

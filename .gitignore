@@ -17,6 +17,29 @@ node_modules/
 .env.*
 !.env.example
 
+# Temporary files and local settings
+*.tmp
+*.temp
+*.swp
+*~
+/tmp/
+/temp/
+*.log
+credentials.json
+local.config.json
+*.local.json
+.envrc
+.npmrc
+.netrc
+.git-credentials
+*.pem
+*.key
+*.p12
+*.pfx
+/.aws/
+/.vscode/
+/.idea/
+
 # Unused assignment scaffolding
 /docs/
 /test-data/products.js

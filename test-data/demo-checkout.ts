@@ -1,8 +1,14 @@
 export const demoCheckout = {
-  products: [
-    { query: 'Combination Pliers', fallbackQuery: 'Pliers', preferredName: 'Combination Pliers', quantity: 2 },
-    { query: 'Hammer', fallbackQuery: 'Hammer', preferredName: 'Claw Hammer with Shock Reduction Grip', quantity: 1 },
-  ],
+  firstProduct: {
+    primary: { query: 'Combination Pliers', name: 'Combination Pliers' },
+    alternative: { query: 'Slip Joint Pliers', name: 'Slip Joint Pliers' },
+    quantity: 2,
+  },
+  secondProduct: {
+    primary: { query: 'Hammer', name: 'Claw Hammer with Shock Reduction Grip' },
+    alternative: { query: 'Claw Hammer', name: 'Claw Hammer' },
+    quantity: 1,
+  },
   guest: { firstName: 'Demo', lastName: 'Tester', email: 'toolshop-qa@example.com' },
   billing: {
     country: 'US',
@@ -12,4 +18,4 @@ export const demoCheckout = {
     city: 'Demo City',
     state: 'California',
   },
-} as const;
+};
