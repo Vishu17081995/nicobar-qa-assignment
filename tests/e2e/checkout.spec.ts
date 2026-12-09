@@ -18,48 +18,81 @@ test('TC-P2-01 | Search for two products, verify cart totals, and check out as a
   async function tryProduct(
     candidate: { query: string; name: string },
     quantity: number,
-    previousProduct?: { name: string; quantity: number },
-  ) {
+    previousProduct?: { name: string; quantity: number }
+) {
     await home.open();
     await home.search(candidate.query);
     await home.openProduct(candidate.name);
+
     const name = await product.getProductName(candidate.name);
+
     if (previousProduct) {
-      expect(name, 'Checkout requires two distinct products').not.toBe(previousProduct.name);
+        expect(name).not.toBe(previousProduct.name);
     }
 
-    if (!(await product.canSetQuantity(name, quantity))) {
-      return undefined;
+    const available = await product.canSetQuantity(name, quantity);
+
+    if (available === false) {
+        return undefined;
     }
 
     const unitPrice = await product.getProductPrice();
-    logger.debug(`"${name}" costs ${unitPrice} cents per unit`);
-    const added = await product.addToCart(name, quantity, previousProduct);
-    if (added) {
-      return { name, quantity, unitPrice };
+
+    logger.debug(`${name} costs ${unitPrice} cents`);
+
+    const added = await product.addToCart(
+        name,
+        quantity,
+        previousProduct
+    );
+
+    if (added === false) {
+        return undefined;
     }
 
-    return undefined;
-  }
+    return {
+        name: name,
+        quantity: quantity,
+        unitPrice: unitPrice
+    };
+}
 
-  async function addProduct(
-    selection: typeof demoCheckout.firstProduct,
-    previousProduct?: { name: string; quantity: number },
-  ) {
-    const { primary, alternative, quantity } = selection;
-    const selected = await tryProduct(primary, quantity, previousProduct);
-    if (selected) {
+async function addProduct(
+  selection: typeof demoCheckout.firstProduct,
+  previousProduct?: { name: string; quantity: number }
+) {
+  const primary = selection.primary;
+  const alternative = selection.alternative;
+  const quantity = selection.quantity;
+
+  // Try primary product
+  const selected = await tryProduct(
+      primary,
+      quantity,
+      previousProduct
+  );
+
+  if (selected) {
       return selected;
-    }
-
-    logger.warn(`"${primary.name}" could not supply ${quantity}. Trying "${alternative.name}"`);
-    const fallback = await tryProduct(alternative, quantity, previousProduct);
-    if (fallback) {
-      return fallback;
-    }
-    throw new Error(`Cannot add quantity ${quantity}: both "${primary.name}" and "${alternative.name}" are unavailable`);
   }
 
+  // Try alternative product
+  logger.warn("Primary product unavailable. Trying alternative");
+
+  const fallback = await tryProduct(
+      alternative,
+      quantity,
+      previousProduct
+  );
+
+  if (fallback) {
+      return fallback;
+  }
+
+  throw new Error(
+      `Both ${primary.name} and ${alternative.name} are unavailable`
+  );
+}
   const firstProduct = await addProduct(demoCheckout.firstProduct);
   const secondProduct = await addProduct(demoCheckout.secondProduct, firstProduct);
   const firstUnitPrice = firstProduct.unitPrice;
